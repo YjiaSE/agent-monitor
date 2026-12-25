@@ -41,5 +41,6 @@ JwtClaims extract_codex_jwt_claims(std::string_view id_token, std::string_view a
 
 std::string now_iso8601_utc();
 int64_t now_unix_seconds();
+int64_t parse_iso8601_utc(std::string_view iso);
 
 } // namespace codex

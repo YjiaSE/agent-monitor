@@ -6,26 +6,31 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <string>
 
 namespace {
 
 void print_usage(const char* argv0) {
     std::cout
-        << "Codex Quota Monitor (C++20 TUI)\n"
-        << "实时监测多个 OpenAI Codex 账号剩余用量，并支持一键切换 ~/.codex/auth.json。\n\n"
+        << "agnet-monitor (C++20 TUI · Codex / Gemini CLI / Antigravity)\n"
+        << "实时监测 Codex、Gemini CLI 与 Antigravity 多账号剩余用量，并支持分平台一键切换。\n\n"
         << "用法:\n"
         << "  " << argv0 << " [选项]\n\n"
         << "选项:\n"
-        << "  --demo                   启动演示模式 (使用模拟多账号数据，不修改本地配置)\n"
-        << "  --interval <秒>          自动轮询刷新间隔，默认 60 秒 (最小 10)\n"
-        << "  --codex-home <目录>      指定 CODEX_HOME 目录 (默认 $CODEX_HOME 或 ~/.codex)\n"
-        << "  --status                 非交互模式：拉取并打印所有账号当前余量表\n"
-        << "  --switch <序号|备注|ID>  非交互模式：一键切换指定账号到 auth.json\n"
-        << "  --switch-best            非交互模式：自动切换至余量最高的可用账号\n"
-        << "  --import <auth.json路径> 从指定文件导入账号到账号库\n"
-        << "  --alias <备注名>         配合 --import 使用，设置账号备注\n"
-        << "  -h, --help               显示此帮助信息\n";
+        << "  --demo                        启动演示模式 (模拟 Codex/Gemini/Antigravity 账号，不修改本地配置)\n"
+        << "  --provider <all|codex|gemini|antigravity>\n"
+        << "                                指定平台过滤 (用于 TUI 初始视图、--status、--switch-best、--import)\n"
+        << "  --interval <秒>               自动轮询刷新间隔，默认 60 秒 (最小 10)\n"
+        << "  --codex-home <目录>           指定 CODEX_HOME 目录 (默认 $CODEX_HOME 或 ~/.codex)\n"
+        << "  --gemini-home <目录>          指定 GEMINI_HOME 目录 (默认 $GEMINI_HOME 或 ~/.gemini)\n"
+        << "  --antigravity-auth <文件路径> 指定 Antigravity 凭证文件 (默认 ~/.gemini/antigravity-cli/oauth_creds.json)\n"
+        << "  --status                      非交互模式：拉取并打印所有账号当前余量表\n"
+        << "  --switch <序号|备注|邮箱|ID>  非交互模式：一键切换指定账号\n"
+        << "  --switch-best                 非交互模式：自动切换至余量最高的可用账号\n"
+        << "  --import <凭证JSON路径>       从指定文件导入账号到账号库 (配合 --provider 指定平台)\n"
+        << "  --alias <备注名>              配合 --import 使用，设置账号备注\n"
+        << "  -h, --help                    显示此帮助信息\n";
 }
 
 std::string pad_display(std::string_view s, int width) {
@@ -35,18 +40,23 @@ std::string pad_display(std::string_view s, int width) {
     return t;
 }
 
-int run_cli_status(codex::QuotaMonitor& monitor) {
-    monitor.refresh_all_sync();
-    auto list = monitor.snapshot_accounts();
+int run_cli_status(codex::QuotaMonitor& monitor, std::optional<codex::Provider> filter) {
+    monitor.refresh_all_sync(filter);
+    auto all = monitor.snapshot_accounts();
+    std::vector<codex::MonitoredAccount> list;
+    for (const auto& ma : all) {
+        if (!filter || ma.record.provider == *filter) list.push_back(ma);
+    }
+
     if (list.empty()) {
-        std::cout << "账号库为空。请直接运行 codex-monitor 按 [a] 添加账号，或使用 --import <auth.json>。\n";
+        std::cout << "账号库为空。请运行 cw 按 [a] 添加账号，或使用 --import <凭证文件> --provider <codex|gemini|antigravity>。\n";
         return 0;
     }
 
-    std::cout << pad_display("#", 4) << pad_display(" ", 3) << pad_display("账号备注", 22)
-              << pad_display("套餐", 7) << pad_display("5h剩余", 9) << pad_display("7d剩余", 9)
-              << "状态\n";
-    std::cout << std::string(78, '-') << "\n";
+    std::cout << pad_display("#", 4) << pad_display(" ", 3) << pad_display("平台", 6)
+              << pad_display("账号备注", 22) << pad_display("套餐", 7)
+              << pad_display("主配额", 9) << pad_display("次配额", 9) << "状态\n";
+    std::cout << std::string(84, '-') << "\n";
     for (size_t i = 0; i < list.size(); ++i) {
         const auto& ma = list[i];
         std::string plan = !ma.usage.plan_type.empty() ? ma.usage.plan_type : ma.record.plan_type;
@@ -65,6 +75,7 @@ int run_cli_status(codex::QuotaMonitor& monitor) {
 
         std::cout << pad_display(std::to_string(i + 1), 4)
                   << pad_display(ma.record.is_active ? "★" : " ", 3)
+                  << pad_display(codex::provider_short_tag(ma.record.provider), 6)
                   << pad_display(ma.record.alias, 22)
                   << pad_display(plan, 7)
                   << pad_display(fmt_pct(ma.primary_remaining()), 9)
@@ -81,7 +92,8 @@ int main(int argc, char** argv) {
     bool cli_status = false;
     bool cli_switch_best = false;
     int interval_sec = 60;
-    std::string codex_home;
+    codex::StorePaths paths;
+    std::optional<codex::Provider> provider_filter;
     std::string switch_target;
     std::string import_path;
     std::string import_alias;
@@ -99,8 +111,22 @@ int main(int argc, char** argv) {
             cli_switch_best = true;
         } else if (arg == "--interval" && i + 1 < argc) {
             interval_sec = std::max(10, std::atoi(argv[++i]));
+        } else if (arg == "--provider" && i + 1 < argc) {
+            std::string pv = argv[++i];
+            if (pv == "all" || pv == "ALL") {
+                provider_filter.reset();
+            } else if (auto p = codex::provider_from_string(pv)) {
+                provider_filter = *p;
+            } else {
+                std::cerr << "未知平台: " << pv << " (可选: all, codex, gemini, antigravity)\n";
+                return 2;
+            }
         } else if (arg == "--codex-home" && i + 1 < argc) {
-            codex_home = argv[++i];
+            paths.codex_home = argv[++i];
+        } else if (arg == "--gemini-home" && i + 1 < argc) {
+            paths.gemini_home = argv[++i];
+        } else if (arg == "--antigravity-auth" && i + 1 < argc) {
+            paths.antigravity_auth_file = argv[++i];
         } else if (arg == "--switch" && i + 1 < argc) {
             switch_target = argv[++i];
         } else if (arg == "--import" && i + 1 < argc) {
@@ -118,7 +144,7 @@ int main(int argc, char** argv) {
 
     int rc = 0;
     {
-        codex::QuotaMonitor monitor(codex_home, demo_mode);
+        codex::QuotaMonitor monitor(paths, demo_mode);
         std::string init_err;
         if (!monitor.init(&init_err)) {
             std::cerr << "初始化失败: " << init_err << "\n";
@@ -127,14 +153,18 @@ int main(int argc, char** argv) {
         }
 
         if (!import_path.empty()) {
+            codex::Provider target_prov = provider_filter.value_or(codex::Provider::Codex);
             std::string msg;
-            auto id = monitor.import_from_file(import_path, import_alias, &msg);
+            auto id = monitor.import_from_file(import_path, target_prov, import_alias, &msg);
             std::cout << msg << "\n";
             rc = id ? 0 : 1;
         } else if (!switch_target.empty()) {
-            auto list = monitor.snapshot_accounts();
+            auto all = monitor.snapshot_accounts();
+            std::vector<codex::MonitoredAccount> list;
+            for (const auto& ma : all) {
+                if (!provider_filter || ma.record.provider == *provider_filter) list.push_back(ma);
+            }
             std::string target_id;
-            // Try 1-based numeric index first
             char* endp = nullptr;
             long idx = std::strtol(switch_target.c_str(), &endp, 10);
             if (endp && *endp == '\0' && idx >= 1 && static_cast<size_t>(idx) <= list.size()) {
@@ -158,15 +188,15 @@ int main(int argc, char** argv) {
                 rc = ok ? 0 : 1;
             }
         } else if (cli_switch_best) {
-            monitor.refresh_all_sync();
+            monitor.refresh_all_sync(provider_filter);
             std::string msg;
-            auto best = monitor.switch_to_best_account(&msg);
+            auto best = monitor.switch_to_best_account(provider_filter, &msg);
             std::cout << msg << "\n";
             rc = best ? 0 : 1;
         } else if (cli_status) {
-            rc = run_cli_status(monitor);
+            rc = run_cli_status(monitor, provider_filter);
         } else {
-            codex::MonitorApp app(monitor, interval_sec);
+            codex::MonitorApp app(monitor, interval_sec, provider_filter);
             rc = app.run();
         }
     }

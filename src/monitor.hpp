@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -38,7 +39,7 @@ struct MonitoredAccount {
 
 class QuotaMonitor {
 public:
-    explicit QuotaMonitor(std::filesystem::path codex_home = {}, bool demo_mode = false);
+    explicit QuotaMonitor(StorePaths paths = {}, bool demo_mode = false);
     ~QuotaMonitor();
 
     QuotaMonitor(const QuotaMonitor&) = delete;
@@ -50,7 +51,8 @@ public:
 
     bool is_demo_mode() const { return demo_mode_; }
     std::filesystem::path codex_home() const;
-    std::filesystem::path active_auth_path() const;
+    std::filesystem::path gemini_home() const;
+    std::filesystem::path active_auth_path(Provider p = Provider::Codex) const;
     std::filesystem::path vault_dir() const;
 
     // Thread-safe snapshot of all monitored accounts
@@ -59,30 +61,37 @@ public:
 
     // Trigger async refreshes
     void refresh_all();
+    void refresh_provider(Provider p);
     void refresh_account(const std::string& id);
     void force_refresh_token(const std::string& id);
 
     // Synchronous refresh (for CLI --status mode)
-    void refresh_all_sync();
+    void refresh_all_sync(std::optional<Provider> provider_filter = std::nullopt);
 
     // Account actions (thread-safe)
     bool switch_to_account(const std::string& id, std::string* message = nullptr);
-    std::optional<std::string> switch_to_best_account(std::string* message = nullptr);
+    std::optional<std::string> switch_to_best_account(
+        std::optional<Provider> provider_filter = std::nullopt,
+        std::string* message = nullptr);
     bool rename_account(const std::string& id, const std::string& alias, std::string* error = nullptr);
     bool remove_account(const std::string& id, std::string* error = nullptr);
 
     std::optional<std::string> add_from_auth_json(const Json& auth_json,
+                                                  Provider provider,
                                                   const std::string& alias,
                                                   std::string* message = nullptr);
     std::optional<std::string> import_from_file(const std::string& path,
+                                                Provider provider,
                                                 const std::string& alias,
                                                 std::string* message = nullptr);
-    std::optional<std::string> import_current_active(const std::string& alias,
+    std::optional<std::string> import_current_active(Provider provider,
+                                                     const std::string& alias,
                                                      std::string* message = nullptr);
-    std::optional<std::string> add_manual(const std::string& alias,
+    std::optional<std::string> add_manual(Provider provider,
+                                          const std::string& alias,
                                           const std::string& token_or_json,
                                           const std::string& refresh_token,
-                                          const std::string& account_id,
+                                          const std::string& account_or_project_id,
                                           std::string* message = nullptr);
 
     void sync_external_active_change();

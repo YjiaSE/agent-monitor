@@ -471,7 +471,7 @@ void Terminal::restore_signal_handlers() {
     ::signal(SIGINT, SIG_DFL);
 }
 
-bool Terminal::enter() {
+bool Terminal::enter(std::string_view window_title) {
     if (active_) return true;
     if (!::isatty(STDIN_FILENO) || !::isatty(STDOUT_FILENO)) return false;
 
@@ -495,13 +495,26 @@ bool Terminal::enter() {
     // Enter alternate screen, hide cursor, enable bracketed paste & SGR mouse reporting
     write_all_fd(STDOUT_FILENO, "\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[2J");
     active_ = true;
+    if (!window_title.empty()) {
+        set_window_title(window_title);
+    }
     return true;
+}
+
+void Terminal::set_window_title(std::string_view title) {
+    if (!active_) return;
+    std::string seq = "\x1b]0;";
+    seq.append(title);
+    seq += "\x07\x1b]2;";
+    seq.append(title);
+    seq += "\x07";
+    write_all_fd(STDOUT_FILENO, seq);
 }
 
 void Terminal::leave() {
     if (!active_) return;
     active_ = false;
-    write_all_fd(STDOUT_FILENO, "\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l");
+    write_all_fd(STDOUT_FILENO, "\x1b]0;\x07\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l");
     if (g_termios_saved) {
         ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_orig_termios);
     }

@@ -138,8 +138,9 @@ public:
     Terminal(const Terminal&) = delete;
     Terminal& operator=(const Terminal&) = delete;
 
-    bool enter();
+    bool enter(std::string_view window_title = "agnet-monitor");
     void leave();
+    void set_window_title(std::string_view title);
     bool is_active() const { return active_; }
 
     void query_size(int& width, int& height) const;

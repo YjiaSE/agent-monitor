@@ -1,5 +1,6 @@
 #pragma once
 
+#include "account_store.hpp"
 #include "json.hpp"
 
 #include <atomic>
@@ -21,7 +22,9 @@ enum class OAuthState {
 
 struct OAuthSnapshot {
     OAuthState state = OAuthState::Idle;
+    Provider provider = Provider::Codex;
     std::string authorize_url;
+    std::string redirect_uri;
     std::string status_message;
     std::string error_message;
     std::string alias;
@@ -37,10 +40,10 @@ public:
     OAuthLoginSession(const OAuthLoginSession&) = delete;
     OAuthLoginSession& operator=(const OAuthLoginSession&) = delete;
 
-    // Start PKCE flow + localhost:1455 loopback server + launch browser
-    bool start(const std::string& alias, bool open_browser = true);
+    // Start PKCE flow + loopback server + launch browser for Codex, Gemini, or Antigravity
+    bool start(Provider provider, const std::string& alias, bool open_browser = true);
 
-    // Manually submit the redirected callback URL (useful over SSH or if port 1455 is busy)
+    // Manually submit the redirected callback URL (useful over SSH or if port is busy)
     bool submit_callback_url(const std::string& callback_url);
 
     void cancel();
@@ -49,14 +52,15 @@ public:
     static void open_url_in_browser(const std::string& url);
 
 private:
-    static constexpr const char* kIssuer = "https://auth.openai.com";
-    static constexpr const char* kClientId = "app_EMoamEEZ73f0CkXaXp7hrann";
-    static constexpr const char* kRedirectUri = "http://localhost:1455/auth/callback";
-    static constexpr int kPort = 1455;
-
     mutable std::mutex mu_;
     OAuthState state_ = OAuthState::Idle;
+    Provider provider_ = Provider::Codex;
     std::string alias_;
+    std::string token_url_;
+    std::string client_id_;
+    std::string client_secret_;
+    std::string redirect_uri_;
+    std::string callback_path_;
     std::string code_verifier_;
     std::string expected_state_;
     std::string authorize_url_;

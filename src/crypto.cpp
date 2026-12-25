@@ -343,4 +343,47 @@ int64_t now_unix_seconds() {
         .count();
 }
 
+int64_t parse_iso8601_utc(std::string_view iso) {
+    // Supports formats like "2026-12-25T18:30:00Z", "2026-12-25T18:30:00.123456Z",
+    // "2026-12-25T18:30:00+08:00", "2026-12-25T18:30:00-05:00"
+    if (iso.size() < 19) return 0;
+    int year = 0, mon = 0, day = 0, hour = 0, min = 0, sec = 0;
+    if (std::sscanf(std::string(iso.substr(0, 19)).c_str(),
+                    "%4d-%2d-%2dT%2d:%2d:%2d",
+                    &year, &mon, &day, &hour, &min, &sec) != 6) {
+        return 0;
+    }
+    if (year < 1971) return 0; // Treat epoch sentinel 1970-01-01 as unset
+
+    std::tm tm_val{};
+    tm_val.tm_year = year - 1900;
+    tm_val.tm_mon = mon - 1;
+    tm_val.tm_mday = day;
+    tm_val.tm_hour = hour;
+    tm_val.tm_min = min;
+    tm_val.tm_sec = sec;
+
+    std::time_t t = ::timegm(&tm_val);
+    if (t <= 0) return 0;
+
+    // Skip optional fractional seconds
+    size_t pos = 19;
+    if (pos < iso.size() && iso[pos] == '.') {
+        ++pos;
+        while (pos < iso.size() && iso[pos] >= '0' && iso[pos] <= '9') ++pos;
+    }
+
+    int64_t offset_sec = 0;
+    if (pos < iso.size() && (iso[pos] == '+' || iso[pos] == '-')) {
+        int sign = (iso[pos] == '+') ? 1 : -1;
+        int oh = 0, om = 0;
+        std::string tail(iso.substr(pos + 1));
+        if (std::sscanf(tail.c_str(), "%2d:%2d", &oh, &om) == 2 ||
+            std::sscanf(tail.c_str(), "%2d%2d", &oh, &om) == 2) {
+            offset_sec = sign * (oh * 3600 + om * 60);
+        }
+    }
+    return static_cast<int64_t>(t) - offset_sec;
+}
+
 } // namespace codex
