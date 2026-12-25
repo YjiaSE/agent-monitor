@@ -55,6 +55,9 @@ public:
     std::filesystem::path active_auth_path(Provider p = Provider::Codex) const;
     std::filesystem::path vault_dir() const;
 
+    UiSettings load_ui_settings() const;
+    bool save_ui_settings(const UiSettings& settings) const;
+
     // Thread-safe snapshot of all monitored accounts
     std::vector<MonitoredAccount> snapshot_accounts() const;
     bool any_refreshing() const;

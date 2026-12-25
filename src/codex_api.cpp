@@ -2,6 +2,7 @@
 #include "crypto.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -19,6 +20,12 @@
 namespace codex {
 
 namespace {
+
+std::atomic<bool> g_abort_io{false};
+
+int curl_xfer_cb(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+    return g_abort_io.load() ? 1 : 0;
+}
 
 size_t curl_write_cb(char* ptr, size_t size, size_t nmemb, void* userdata) {
     auto* out = static_cast<std::string*>(userdata);
@@ -39,6 +46,10 @@ HttpResult http_request(const std::string& url,
                         const std::string& post_body,
                         const char* user_agent = "codex_cli_rs/0.0.0 (Mac OS; arm64)") {
     HttpResult res;
+    if (g_abort_io.load()) {
+        res.error = "已取消";
+        return res;
+    }
     CURL* curl = curl_easy_init();
     if (!curl) {
         res.error = "libcurl 初始化失败";
@@ -59,6 +70,8 @@ HttpResult http_request(const std::string& url,
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_xfer_cb);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, user_agent);
 
     if (is_post) {
@@ -111,7 +124,7 @@ SubprocessResult run_subprocess_capture(const std::string& binary_path,
                                         const std::vector<std::string>& args,
                                         int timeout_ms) {
     SubprocessResult res;
-    if (binary_path.empty()) return res;
+    if (binary_path.empty() || g_abort_io.load()) return res;
 
     int pipefd[2];
     if (::pipe(pipefd) != 0) return res;
@@ -124,6 +137,7 @@ SubprocessResult run_subprocess_capture(const std::string& binary_path,
     }
 
     if (pid == 0) {
+        ::setpgid(0, 0);
         ::close(pipefd[0]);
         ::dup2(pipefd[1], STDOUT_FILENO);
         ::close(pipefd[1]);
@@ -156,16 +170,22 @@ SubprocessResult run_subprocess_capture(const std::string& binary_path,
     bool eof = false;
 
     while (!eof) {
+        if (g_abort_io.load()) {
+            ::kill(-pid, SIGKILL);
+            ::kill(pid, SIGKILL);
+            break;
+        }
         auto now = std::chrono::steady_clock::now();
         if (now >= deadline) {
             res.timed_out = true;
+            ::kill(-pid, SIGKILL);
             ::kill(pid, SIGKILL);
             break;
         }
         int rem_ms = static_cast<int>(
             std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
         pollfd pfd{pipefd[0], POLLIN, 0};
-        int rc = ::poll(&pfd, 1, std::min(200, std::max(1, rem_ms)));
+        int rc = ::poll(&pfd, 1, std::min(100, std::max(1, rem_ms)));
         if (rc > 0 && (pfd.revents & (POLLIN | POLLHUP))) {
             while (true) {
                 ssize_t n = ::read(pipefd[0], buf, sizeof(buf));
@@ -482,11 +502,16 @@ void update_min_window(RateWindow& dst, const RateWindow& cand) {
 } // namespace
 
 void CodexApi::global_init() {
+    g_abort_io.store(false);
     curl_global_init(CURL_GLOBAL_DEFAULT);
 }
 
 void CodexApi::global_cleanup() {
     curl_global_cleanup();
+}
+
+void CodexApi::set_abort_flag(bool abort) {
+    g_abort_io.store(abort);
 }
 
 UsageSnapshot CodexApi::parse_usage_json(const Json& j, int64_t fetched_at) {

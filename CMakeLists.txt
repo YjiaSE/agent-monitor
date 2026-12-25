@@ -25,9 +25,9 @@ target_compile_options(codex_monitor_core PRIVATE
     -Wall -Wextra -Wpedantic -Wno-unused-parameter
 )
 
-add_executable(cw src/main.cpp)
-target_link_libraries(cw PRIVATE codex_monitor_core)
-target_compile_options(cw PRIVATE
+add_executable(am src/main.cpp)
+target_link_libraries(am PRIVATE codex_monitor_core)
+target_compile_options(am PRIVATE
     -Wall -Wextra -Wpedantic -Wno-unused-parameter
 )
 

@@ -85,6 +85,7 @@ class CodexApi {
 public:
     static void global_init();
     static void global_cleanup();
+    static void set_abort_flag(bool abort);
 
     // Parsers (public for unit testing)
     static UsageSnapshot parse_usage_json(const Json& j, int64_t fetched_at);

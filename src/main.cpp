@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
     bool demo_mode = false;
     bool cli_status = false;
     bool cli_switch_best = false;
-    int interval_sec = 60;
+    std::optional<int> interval_override;
     codex::StorePaths paths;
     std::optional<codex::Provider> provider_filter;
     std::string switch_target;
@@ -110,7 +110,7 @@ int main(int argc, char** argv) {
         } else if (arg == "--switch-best") {
             cli_switch_best = true;
         } else if (arg == "--interval" && i + 1 < argc) {
-            interval_sec = std::max(10, std::atoi(argv[++i]));
+            interval_override = std::max(10, std::atoi(argv[++i]));
         } else if (arg == "--provider" && i + 1 < argc) {
             std::string pv = argv[++i];
             if (pv == "all" || pv == "ALL") {
@@ -196,7 +196,7 @@ int main(int argc, char** argv) {
         } else if (cli_status) {
             rc = run_cli_status(monitor, provider_filter);
         } else {
-            codex::MonitorApp app(monitor, interval_sec, provider_filter);
+            codex::MonitorApp app(monitor, interval_override, provider_filter);
             rc = app.run();
         }
     }

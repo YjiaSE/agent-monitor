@@ -29,6 +29,16 @@ struct StorePaths {
     std::filesystem::path vault_dir;
 };
 
+struct UiSettings {
+    std::string active_tab = "all";        // "all" | "codex" | "gemini" | "antigravity"
+    std::string sort_mode = "default";     // "default" | "active_first" | "primary_desc" | "secondary_desc"
+    bool collapsed_codex = false;
+    bool collapsed_gemini = false;
+    bool collapsed_antigravity = false;
+    int refresh_interval_sec = 60;
+    bool auto_refresh_enabled = true;
+};
+
 struct AuthCredentials {
     Provider provider = Provider::Codex;
     std::string auth_mode;         // "chatgpt", "google_oauth", "apikey", etc.
@@ -89,9 +99,13 @@ public:
     std::filesystem::path active_auth_path(Provider p = Provider::Codex) const;
     std::filesystem::path vault_dir() const { return paths_.vault_dir; }
     std::filesystem::path index_path() const { return paths_.vault_dir / "accounts.json"; }
+    std::filesystem::path settings_path() const { return paths_.vault_dir / "settings.json"; }
     std::filesystem::path account_auth_path(const std::string& id) const {
         return paths_.vault_dir / (id + ".auth.json");
     }
+
+    UiSettings load_ui_settings() const;
+    bool save_ui_settings(const UiSettings& settings, std::string* error = nullptr) const;
 
     // Parse credential JSON for a specific provider
     static std::optional<AuthCredentials> parse_auth_json(
@@ -180,6 +194,13 @@ public:
 private:
     StorePaths paths_;
     std::vector<AccountRecord> accounts_;
+    std::vector<std::string> dismissed_keys_;
+
+    static std::vector<std::string> discovery_keys_for(
+        Provider provider, const AuthCredentials& creds, const std::string& email);
+    bool is_dismissed(const std::vector<std::string>& keys) const;
+    void add_dismissed_keys(const std::vector<std::string>& keys);
+    void clear_dismissed_keys(const std::vector<std::string>& keys);
 
     bool ensure_vault_dir(std::string* error) const;
     static bool write_file_secure(const std::filesystem::path& path,

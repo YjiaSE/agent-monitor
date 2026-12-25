@@ -17,8 +17,8 @@ namespace codex {
 class MonitorApp {
 public:
     MonitorApp(QuotaMonitor& monitor,
-               int refresh_interval_sec = 60,
-               std::optional<Provider> initial_filter = std::nullopt);
+               std::optional<int> override_interval_sec = std::nullopt,
+               std::optional<Provider> override_filter = std::nullopt);
 
     // Run full interactive TUI loop
     int run();
@@ -141,6 +141,9 @@ private:
     bool is_group_collapsed(Provider p) const;
     void set_group_collapsed(Provider p, bool collapsed);
     void toggle_group_collapsed(Provider p);
+    void load_persisted_settings(std::optional<int> override_interval_sec,
+                                 std::optional<Provider> override_filter);
+    void persist_ui_settings() const;
 
     std::optional<Provider> active_provider_filter() const;
     std::vector<DisplayRow> build_display_rows(const std::vector<MonitoredAccount>& all_accounts) const;

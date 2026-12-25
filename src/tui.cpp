@@ -516,7 +516,7 @@ void Terminal::leave() {
     active_ = false;
     write_all_fd(STDOUT_FILENO, "\x1b]0;\x07\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l");
     if (g_termios_saved) {
-        ::tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_orig_termios);
+        ::tcsetattr(STDIN_FILENO, TCSANOW, &g_orig_termios);
     }
     restore_signal_handlers();
 }

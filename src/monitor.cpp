@@ -58,6 +58,18 @@ std::filesystem::path QuotaMonitor::vault_dir() const {
     return store_.vault_dir();
 }
 
+UiSettings QuotaMonitor::load_ui_settings() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (demo_mode_) return UiSettings{};
+    return store_.load_ui_settings();
+}
+
+bool QuotaMonitor::save_ui_settings(const UiSettings& settings) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (demo_mode_) return true;
+    return store_.save_ui_settings(settings, nullptr);
+}
+
 void QuotaMonitor::populate_demo_data() {
     demo_accounts_.clear();
     int64_t now = now_unix_seconds();
@@ -293,6 +305,7 @@ bool QuotaMonitor::init(std::string* error) {
 
 void QuotaMonitor::start_workers(int num_workers) {
     if (demo_mode_) return;
+    CodexApi::set_abort_flag(false);
     stop_.store(false);
     int n = std::max(1, std::min(num_workers, 8));
     for (int i = 0; i < n; ++i) {
@@ -302,6 +315,7 @@ void QuotaMonitor::start_workers(int num_workers) {
 
 void QuotaMonitor::stop_workers() {
     stop_.store(true);
+    CodexApi::set_abort_flag(true);
     q_cv_.notify_all();
     for (auto& t : workers_) {
         if (t.joinable()) t.join();

@@ -51,18 +51,65 @@ tui::Style st(tui::Color fg, tui::Color bg, bool bold = false, bool dim = false)
 } // namespace
 
 MonitorApp::MonitorApp(QuotaMonitor& monitor,
-                       int refresh_interval_sec,
-                       std::optional<Provider> initial_filter)
+                       std::optional<int> override_interval_sec,
+                       std::optional<Provider> override_filter)
     : monitor_(monitor),
-      refresh_interval_sec_(std::max(10, refresh_interval_sec)),
       last_auto_refresh_(std::chrono::steady_clock::now()) {
-    if (initial_filter) {
-        switch (*initial_filter) {
+    load_persisted_settings(override_interval_sec, override_filter);
+}
+
+void MonitorApp::load_persisted_settings(std::optional<int> override_interval_sec,
+                                         std::optional<Provider> override_filter) {
+    UiSettings s = monitor_.load_ui_settings();
+    refresh_interval_sec_ = std::clamp(s.refresh_interval_sec, 10, 600);
+    auto_refresh_enabled_ = s.auto_refresh_enabled;
+    group_collapsed_[0] = s.collapsed_codex;
+    group_collapsed_[1] = s.collapsed_gemini;
+    group_collapsed_[2] = s.collapsed_antigravity;
+
+    if (s.active_tab == "codex") active_tab_ = ProviderTab::Codex;
+    else if (s.active_tab == "gemini") active_tab_ = ProviderTab::Gemini;
+    else if (s.active_tab == "antigravity") active_tab_ = ProviderTab::Antigravity;
+    else active_tab_ = ProviderTab::All;
+
+    if (s.sort_mode == "active_first") sort_mode_ = SortMode::ActiveFirst;
+    else if (s.sort_mode == "primary_desc") sort_mode_ = SortMode::PrimaryDesc;
+    else if (s.sort_mode == "secondary_desc") sort_mode_ = SortMode::SecondaryDesc;
+    else sort_mode_ = SortMode::Default;
+
+    // Explicit CLI flags override saved defaults for this session
+    if (override_interval_sec) {
+        refresh_interval_sec_ = std::max(10, *override_interval_sec);
+    }
+    if (override_filter) {
+        switch (*override_filter) {
             case Provider::Codex: active_tab_ = ProviderTab::Codex; break;
             case Provider::Gemini: active_tab_ = ProviderTab::Gemini; break;
             case Provider::Antigravity: active_tab_ = ProviderTab::Antigravity; break;
         }
     }
+}
+
+void MonitorApp::persist_ui_settings() const {
+    UiSettings s;
+    switch (active_tab_) {
+        case ProviderTab::All: s.active_tab = "all"; break;
+        case ProviderTab::Codex: s.active_tab = "codex"; break;
+        case ProviderTab::Gemini: s.active_tab = "gemini"; break;
+        case ProviderTab::Antigravity: s.active_tab = "antigravity"; break;
+    }
+    switch (sort_mode_) {
+        case SortMode::Default: s.sort_mode = "default"; break;
+        case SortMode::ActiveFirst: s.sort_mode = "active_first"; break;
+        case SortMode::PrimaryDesc: s.sort_mode = "primary_desc"; break;
+        case SortMode::SecondaryDesc: s.sort_mode = "secondary_desc"; break;
+    }
+    s.collapsed_codex = group_collapsed_[0];
+    s.collapsed_gemini = group_collapsed_[1];
+    s.collapsed_antigravity = group_collapsed_[2];
+    s.refresh_interval_sec = refresh_interval_sec_;
+    s.auto_refresh_enabled = auto_refresh_enabled_;
+    monitor_.save_ui_settings(s);
 }
 
 size_t MonitorApp::provider_index(Provider p) {
@@ -79,12 +126,17 @@ bool MonitorApp::is_group_collapsed(Provider p) const {
 }
 
 void MonitorApp::set_group_collapsed(Provider p, bool collapsed) {
-    group_collapsed_[provider_index(p)] = collapsed;
+    size_t idx = provider_index(p);
+    if (group_collapsed_[idx] != collapsed) {
+        group_collapsed_[idx] = collapsed;
+        persist_ui_settings();
+    }
 }
 
 void MonitorApp::toggle_group_collapsed(Provider p) {
     size_t idx = provider_index(p);
     group_collapsed_[idx] = !group_collapsed_[idx];
+    persist_ui_settings();
 }
 
 std::optional<Provider> MonitorApp::active_provider_filter() const {
@@ -513,6 +565,7 @@ void MonitorApp::handle_main_event(const tui::InputEvent& ev, const std::vector<
         if (auto p = active_provider_filter()) {
             set_group_collapsed(*p, false);
         }
+        persist_ui_settings();
     };
 
     auto collapse_current_group = [&]() {
@@ -590,6 +643,7 @@ void MonitorApp::handle_main_event(const tui::InputEvent& ev, const std::vector<
                         if (auto p = active_provider_filter()) {
                             set_group_collapsed(*p, false);
                         }
+                        persist_ui_settings();
                         return;
                     }
                 }
@@ -650,6 +704,7 @@ void MonitorApp::handle_main_event(const tui::InputEvent& ev, const std::vector<
                     selected_is_group_ = true;
                     selected_group_ = cur->provider;
                 }
+                persist_ui_settings();
                 show_toast(any_open ? "已折叠所有 Agent 分组" : "已展开所有 Agent 分组", ToastLevel::Info, 2);
                 return;
             }
@@ -719,24 +774,28 @@ void MonitorApp::handle_main_event(const tui::InputEvent& ev, const std::vector<
             if (ch == 'p' || ch == 'P') {
                 auto_refresh_enabled_ = !auto_refresh_enabled_;
                 last_auto_refresh_ = std::chrono::steady_clock::now();
+                persist_ui_settings();
                 show_toast(auto_refresh_enabled_ ? "已恢复自动轮询刷新" : "已暂停自动轮询刷新",
                            ToastLevel::Info, 3);
                 return;
             }
             if (ch == '+' || ch == '=') {
                 refresh_interval_sec_ = std::min(600, refresh_interval_sec_ + 15);
+                persist_ui_settings();
                 show_toast("自动刷新间隔调整为 " + std::to_string(refresh_interval_sec_) + " 秒",
                            ToastLevel::Info, 3);
                 return;
             }
             if (ch == '-') {
                 refresh_interval_sec_ = std::max(15, refresh_interval_sec_ - 15);
+                persist_ui_settings();
                 show_toast("自动刷新间隔调整为 " + std::to_string(refresh_interval_sec_) + " 秒",
                            ToastLevel::Info, 3);
                 return;
             }
             if (ch == 'o' || ch == 'O') {
                 sort_mode_ = static_cast<SortMode>((static_cast<int>(sort_mode_) + 1) % 4);
+                persist_ui_settings();
                 show_toast("组内排序切换为: " + sort_mode_label(sort_mode_), ToastLevel::Info, 3);
                 return;
             }

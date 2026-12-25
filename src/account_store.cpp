@@ -565,11 +565,111 @@ void AccountStore::write_gemini_active_email(const std::string& email) const {
     write_file_secure(p, doc.dump(2) + "\n", nullptr);
 }
 
+std::vector<std::string> AccountStore::discovery_keys_for(
+    Provider provider, const AuthCredentials& creds, const std::string& email) {
+    std::vector<std::string> keys;
+    std::string p = provider_to_string(provider);
+    if (creds.is_local_cli_mode()) {
+        keys.push_back(p + ":local_cli");
+        return keys;
+    }
+    if (!creds.account_id.empty()) {
+        keys.push_back(p + ":acct:" + creds.account_id);
+    }
+    if (!email.empty()) {
+        keys.push_back(p + ":email:" + lower_copy(email));
+    }
+    if (!creds.refresh_token.empty()) {
+        keys.push_back(p + ":rt:" + sha256_hex(creds.refresh_token).substr(0, 16));
+    }
+    if (!creds.access_token.empty()) {
+        keys.push_back(p + ":at:" + sha256_hex(creds.access_token).substr(0, 16));
+    }
+    if (!creds.api_key.empty()) {
+        keys.push_back(p + ":key:" + sha256_hex(creds.api_key).substr(0, 16));
+    }
+    return keys;
+}
+
+bool AccountStore::is_dismissed(const std::vector<std::string>& keys) const {
+    for (const auto& k : keys) {
+        if (std::find(dismissed_keys_.begin(), dismissed_keys_.end(), k) != dismissed_keys_.end()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void AccountStore::add_dismissed_keys(const std::vector<std::string>& keys) {
+    for (const auto& k : keys) {
+        if (!k.empty() &&
+            std::find(dismissed_keys_.begin(), dismissed_keys_.end(), k) == dismissed_keys_.end()) {
+            dismissed_keys_.push_back(k);
+        }
+    }
+}
+
+void AccountStore::clear_dismissed_keys(const std::vector<std::string>& keys) {
+    if (keys.empty() || dismissed_keys_.empty()) return;
+    dismissed_keys_.erase(
+        std::remove_if(dismissed_keys_.begin(), dismissed_keys_.end(),
+                       [&](const std::string& existing) {
+                           return std::find(keys.begin(), keys.end(), existing) != keys.end();
+                       }),
+        dismissed_keys_.end());
+}
+
+UiSettings AccountStore::load_ui_settings() const {
+    UiSettings s;
+    std::error_code ec;
+    if (!std::filesystem::exists(settings_path(), ec)) return s;
+    auto j = read_json_file(settings_path(), nullptr);
+    if (!j || !j->is_object()) return s;
+
+    if (auto v = j->get_string("active_tab"); v && !v->empty()) s.active_tab = *v;
+    if (auto v = j->get_string("sort_mode"); v && !v->empty()) s.sort_mode = *v;
+    if (auto v = j->get_int("refresh_interval_sec")) {
+        s.refresh_interval_sec = std::clamp(static_cast<int>(*v), 10, 600);
+    }
+    if (auto v = j->get_bool("auto_refresh_enabled")) {
+        s.auto_refresh_enabled = *v;
+    }
+    if (const Json* cg = j->find("collapsed_groups"); cg && cg->is_object()) {
+        if (auto v = cg->get_bool("codex")) s.collapsed_codex = *v;
+        if (auto v = cg->get_bool("gemini")) s.collapsed_gemini = *v;
+        if (auto v = cg->get_bool("antigravity")) s.collapsed_antigravity = *v;
+    }
+    return s;
+}
+
+bool AccountStore::save_ui_settings(const UiSettings& s, std::string* error) const {
+    if (!ensure_vault_dir(error)) return false;
+
+    Json root = Json::object();
+    root["version"] = 1;
+    root["updated_at"] = now_iso8601_utc();
+    root["active_tab"] = s.active_tab;
+    root["sort_mode"] = s.sort_mode;
+    root["refresh_interval_sec"] = std::clamp(s.refresh_interval_sec, 10, 600);
+    root["auto_refresh_enabled"] = s.auto_refresh_enabled;
+
+    Json cg = Json::object();
+    cg["codex"] = s.collapsed_codex;
+    cg["gemini"] = s.collapsed_gemini;
+    cg["antigravity"] = s.collapsed_antigravity;
+    root["collapsed_groups"] = std::move(cg);
+
+    return write_file_secure(settings_path(), root.dump(2) + "\n", error);
+}
+
 void AccountStore::discover_provider_active(Provider provider) {
     std::error_code ec;
     auto path = active_auth_path(provider);
     if (!std::filesystem::exists(path, ec)) {
         if (provider == Provider::Antigravity && has_local_antigravity_cli()) {
+            if (is_dismissed({"antigravity:local_cli"})) {
+                return;
+            }
             bool has_any_agy = false;
             for (const auto& a : accounts_) {
                 if (a.provider == Provider::Antigravity) {
@@ -611,6 +711,9 @@ void AccountStore::discover_provider_active(Provider provider) {
 
     int idx = find_matching_index(provider, *creds, email);
     if (idx < 0) {
+        if (is_dismissed(discovery_keys_for(provider, *creds, email))) {
+            return;
+        }
         std::string err;
         auto new_id = add_or_update_from_auth_json(*active_j, provider, "", &err, nullptr);
         if (new_id && !email.empty()) {
@@ -645,6 +748,7 @@ void AccountStore::discover_provider_active(Provider provider) {
 
 bool AccountStore::load_and_sync(std::string* error) {
     accounts_.clear();
+    dismissed_keys_.clear();
     if (!ensure_vault_dir(error)) {
         return false;
     }
@@ -652,6 +756,13 @@ bool AccountStore::load_and_sync(std::string* error) {
     std::error_code ec;
     if (std::filesystem::exists(index_path(), ec)) {
         if (auto idx = read_json_file(index_path(), nullptr); idx && idx->is_object()) {
+            if (const Json* dis = idx->find("dismissed_auto_discovery"); dis && dis->is_array()) {
+                for (const auto& item : dis->as_array()) {
+                    if (item.is_string() && !item.as_string().empty()) {
+                        dismissed_keys_.push_back(item.as_string());
+                    }
+                }
+            }
             if (const Json* arr = idx->find("accounts"); arr && arr->is_array()) {
                 for (const auto& item : arr->as_array()) {
                     if (!item.is_object()) continue;
@@ -782,6 +893,12 @@ bool AccountStore::save_index(std::string* error) const {
     }
     root["accounts"] = std::move(arr);
 
+    Json dis = Json::array();
+    for (const auto& k : dismissed_keys_) {
+        dis.as_array().push_back(Json(k));
+    }
+    root["dismissed_auto_discovery"] = std::move(dis);
+
     return write_file_secure(index_path(), root.dump(2) + "\n", error);
 }
 
@@ -820,6 +937,9 @@ std::optional<std::string> AccountStore::add_or_update_from_auth_json(
     if (creds->account_id.empty() && !account_id.empty()) {
         creds->account_id = account_id;
     }
+
+    // Explicit add/import overrides any prior dismissal
+    clear_dismissed_keys(discovery_keys_for(provider, *creds, email));
 
     int idx = find_matching_index(provider, *creds, email);
     std::string clean_alias = trim_copy(preferred_alias);
@@ -894,7 +1014,38 @@ std::optional<std::string> AccountStore::import_current_active(
     const std::string& preferred_alias,
     std::string* error,
     bool* was_updated) {
-    return import_from_file(active_auth_path(provider).string(), provider, preferred_alias, error, was_updated);
+    std::error_code ec;
+    auto path = active_auth_path(provider);
+    if (!std::filesystem::exists(path, ec) && provider == Provider::Antigravity && has_local_antigravity_cli()) {
+        clear_dismissed_keys({"antigravity:local_cli"});
+        Json raw = Json::object();
+        raw["auth_mode"] = "local_cli";
+        std::string alias = trim_copy(preferred_alias).empty() ? "Antigravity (本机)" : trim_copy(preferred_alias);
+        for (auto& a : accounts_) {
+            if (a.provider == Provider::Antigravity && a.creds.is_local_cli_mode()) {
+                a.alias = alias;
+                save_index(nullptr);
+                if (was_updated) *was_updated = true;
+                return a.id;
+            }
+        }
+        AccountRecord rec;
+        rec.id = "agy_local";
+        rec.provider = Provider::Antigravity;
+        rec.alias = alias;
+        rec.auth_mode = "local_cli";
+        rec.added_at = now_iso8601_utc();
+        rec.is_active = true;
+        rec.creds.provider = Provider::Antigravity;
+        rec.creds.auth_mode = "local_cli";
+        rec.creds.raw_json = raw;
+        if (!write_file_secure(account_auth_path(rec.id), raw.dump(2) + "\n", error)) return std::nullopt;
+        accounts_.push_back(std::move(rec));
+        if (!save_index(error)) return std::nullopt;
+        if (was_updated) *was_updated = false;
+        return std::string("agy_local");
+    }
+    return import_from_file(path.string(), provider, preferred_alias, error, was_updated);
 }
 
 std::optional<std::string> AccountStore::add_manual(
@@ -1033,6 +1184,7 @@ bool AccountStore::remove_account(const std::string& id, std::string* error) {
         if (error) *error = "未找到目标账号";
         return false;
     }
+    add_dismissed_keys(discovery_keys_for(it->provider, it->creds, it->email));
     std::error_code ec;
     std::filesystem::remove(account_auth_path(id), ec);
     accounts_.erase(it);
