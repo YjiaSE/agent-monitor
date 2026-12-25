@@ -4,7 +4,9 @@
 >>>>>>> 
 
 一款使用纯 C++20 编写的终端交互界面（TUI）工具，用于统一实时监测 **OpenAI Codex**、**Google Gemini CLI** 与 **Google Antigravity** 三个平台的多账号剩余用量，支持多账号安全托管、浏览器 OAuth 登录添加，以及分平台一键切换生效账号。
+
 ![example](./imgs/info.png)
+
 ## 核心特性
 
 - **三平台统一监控（顶部 `Tab` 键或鼠标点击切换视图）**：
