@@ -12,7 +12,9 @@
 #include <fstream>
 #include <poll.h>
 #include <regex>
+#include <signal.h>
 #include <sstream>
+#include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <unordered_map>

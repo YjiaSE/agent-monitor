@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -29,8 +30,9 @@ public:
     Json() : value_(std::monostate{}) {}
     Json(std::nullptr_t) : value_(std::monostate{}) {}
     Json(bool v) : value_(v) {}
-    Json(int v) : value_(static_cast<int64_t>(v)) {}
-    Json(int64_t v) : value_(v) {}
+    template <typename T>
+    requires (std::integral<T> && !std::same_as<T, bool>)
+    Json(T v) : value_(static_cast<int64_t>(v)) {}
     Json(double v) : value_(v) {}
     Json(const char* v) : value_(std::string(v ? v : "")) {}
     Json(std::string v) : value_(std::move(v)) {}

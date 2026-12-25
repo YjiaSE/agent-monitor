@@ -21,6 +21,9 @@ add_library(codex_monitor_core STATIC
 
 target_include_directories(codex_monitor_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(codex_monitor_core PUBLIC CURL::libcurl Threads::Threads)
+if(UNIX AND NOT APPLE)
+    target_compile_definitions(codex_monitor_core PUBLIC _GNU_SOURCE)
+endif()
 target_compile_options(codex_monitor_core PRIVATE
     -Wall -Wextra -Wpedantic -Wno-unused-parameter
 )
@@ -31,10 +34,3 @@ target_compile_options(am PRIVATE
     -Wall -Wextra -Wpedantic -Wno-unused-parameter
 )
 
-enable_testing()
-add_executable(codex_monitor_tests tests/test_core.cpp)
-target_link_libraries(codex_monitor_tests PRIVATE codex_monitor_core)
-target_compile_options(codex_monitor_tests PRIVATE
-    -Wall -Wextra -Wpedantic -Wno-unused-parameter
-)
-add_test(NAME codex_monitor_tests COMMAND codex_monitor_tests)

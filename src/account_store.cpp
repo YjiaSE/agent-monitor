@@ -444,7 +444,7 @@ Json AccountStore::build_google_oauth_json(const std::string& access_token,
     root["token_type"] = "Bearer";
     if (!id_token.empty()) root["id_token"] = id_token;
     if (!scope.empty()) root["scope"] = scope;
-    if (expiry_unix > 0) root["expiry_date"] = expiry_unix * 1000LL;
+    if (expiry_unix > 0) root["expiry_date"] = static_cast<int64_t>(expiry_unix * INT64_C(1000));
     if (!project_id.empty()) root["project_id"] = project_id;
     if (!client_id.empty()) root["client_id"] = client_id;
     if (!client_secret.empty()) root["client_secret"] = client_secret;
@@ -1230,7 +1230,7 @@ bool AccountStore::update_account_tokens(const std::string& id,
                 if (!rec.creds.access_token.empty()) rec.creds.raw_json["access_token"] = rec.creds.access_token;
                 if (!rec.creds.refresh_token.empty()) rec.creds.raw_json["refresh_token"] = rec.creds.refresh_token;
                 if (!rec.creds.id_token.empty()) rec.creds.raw_json["id_token"] = rec.creds.id_token;
-                if (rec.creds.expiry_unix > 0) rec.creds.raw_json["expiry_date"] = rec.creds.expiry_unix * 1000LL;
+                if (rec.creds.expiry_unix > 0) rec.creds.raw_json["expiry_date"] = static_cast<int64_t>(rec.creds.expiry_unix * INT64_C(1000));
             }
         }
 
